@@ -1,0 +1,9 @@
+# Leading slashes matter: a bare "build/" would also match third_party/jolt/Build on Windows and macOS.
+/build*/
+/games/
+/HANDOFF.md
+
+.cache/
+.vscode/
+.idea/
+compile_commands.json
