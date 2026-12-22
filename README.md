@@ -14,6 +14,8 @@ untested. Expect the API to change.
 - **Rendering:** Vulkan 1.3 with dynamic rendering and bindless textures, a sun light, and a 2D layer for sprites and
   text. Shaders are embedded in the program.
 - **Entities:** plain structs with a position, a model and functions for their behaviour.
+- **Skeletal animation:** skinned glTF and other models, blending between clips, events at set moments, root motion,
+  and attaching things to bones. It runs on servers too.
 - **Game loop:** rules run at a fixed rate, drawing runs at any frame rate, and movement is smoothed in between.
 - **Physics** ([Jolt](https://github.com/jrouwe/JoltPhysics)): boxes, spheres, capsules, level meshes, sensors,
   raycasts, area checks, and a walking character that handles slopes, stairs and moving platforms.
@@ -107,7 +109,7 @@ cmake -B build && cmake --build build
 
 ## How it works
 
-Each **tick** (60 times a second by default) runs your `tick` function, every entity's `tick`, physics, and then
+Each **tick** (60 times a second by default) moves animations along, then runs your `tick` function, every entity's `tick`, physics, and then
 `onContact` for colliders that started touching. Put movement and rules here.
 
 Each **frame** runs your `update` function, every entity's `update`, and then draws. Put the camera, menus, text and
@@ -116,6 +118,7 @@ Each **frame** runs your `update` function, every entity's `update`, and then dr
 | File | What it is |
 |---|---|
 | `engine/engine.h` | Window, game loop, entities, assets, sprites, text, input |
+| `engine/animation.h` | Options and state of skeletal animation |
 | `engine/physics.h` | Colliders, characters, raycasts |
 | `engine/net.h` | Messages between servers and clients |
 | `engine/netcode.h` | Helpers for client prediction, smooth remote players and lag compensation |
@@ -137,6 +140,29 @@ engine.spawn({.model = castle, .collider = {.shape = Collider::Mesh}});  // soli
 Sound hit = engine.loadSound("hit.wav");
 engine.audio.playAt(hit, enemy.position);
 ```
+
+### Animation
+
+Models with bones can play the clips in their file, by name. Events tell your game when something in a clip happens.
+
+```cpp
+Model knight = engine.loadModel("knight.glb");
+engine.addAnimationEvent(knight, "attack", 0.4f, "hit");  // seconds into the clip
+
+Entity& player = engine.spawn({.model = knight, .onAnimation = [&](Entity& self, const std::string& event) {
+    if (event == "hit") { /* check what the sword touches, from engine.bone(self, "hand.R") */ }
+}});
+engine.play(player, "walk");                      // loops
+engine.play(player, "attack", {.loop = false});   // blends over from the walk
+
+engine.spawn({.model = engine.loadModel("sword.glb"), .update = [&](Entity& self, float) {
+    BoneTransform hand = engine.drawnBone(player, "hand.R");
+    self.position = hand.position;
+    self.rotation = hand.rotation;
+}});
+```
+
+Clips have to be in the same file as the model. A model can have up to 256 bones.
 
 ### Multiplayer
 
@@ -184,7 +210,7 @@ server. Do not ship an online game, or send passwords, before adding certificate
 ## Roadmap
 
 **Next**
-- [ ] Skeletal animation: skinned glTF models, blending, animation events
+- [x] Skeletal animation: skinned glTF models, blending, animation events
 - [x] Client-side prediction, and server rewind for checking hits
 - [ ] Server certificates and a login hook
 - [ ] Shadows

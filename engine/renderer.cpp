@@ -30,14 +30,14 @@ constexpr VkDeviceSize spriteOffset = 256; // Globals sit in front of the sprite
 struct MeshPush {
     glm::mat4 model;
     glm::vec4 color;
-    VkDeviceAddress globals, vertices;
+    VkDeviceAddress globals, vertices, bones; // bones may be 0
     uint32_t texture;
 };
 struct SpritePush {
     VkDeviceAddress globals, sprites;
 };
 static_assert(sizeof(MeshPush) <= 128, "128 bytes is all Vulkan guarantees for push constants");
-static_assert(sizeof(Vertex) == 32 && sizeof(Sprite) == 56 && sizeof(Globals) == 88, "must match common.glsl");
+static_assert(sizeof(Vertex) == 40 && sizeof(Sprite) == 56 && sizeof(Globals) == 88, "must match common.glsl");
 
 void check(VkResult result, const char* what) {
     if (result < 0) throw std::runtime_error(std::string(what) + " failed (VkResult " + std::to_string(result) + ")");
@@ -557,7 +557,7 @@ uint32_t Renderer::createTexture(const void* rgba, uint32_t width, uint32_t heig
 }
 
 bool Renderer::draw(Globals globals, glm::vec3 background, std::span<const MeshDraw> meshDraws,
-                    std::span<const Sprite> sprites, const std::string& screenshotPath) {
+                    std::span<const glm::mat4> bones, std::span<const Sprite> sprites, const std::string& screenshotPath) {
     int width = 0, height = 0;
     SDL_GetWindowSizeInPixels(window, &width, &height);
     bool ready = width > 0 && height > 0;
@@ -578,7 +578,7 @@ bool Renderer::draw(Globals globals, glm::vec3 background, std::span<const MeshD
     check(acquired, "vkAcquireNextImageKHR");
     check(vkResetFences(device, 1, &frame.done), "vkResetFences");
 
-    VkDeviceSize dataSize = spriteOffset + sprites.size_bytes();
+    VkDeviceSize boneOffset = spriteOffset + sprites.size_bytes(), dataSize = boneOffset + bones.size_bytes();
     if (frame.data.size < dataSize) {
         destroyBuffer(frame.data);
         frame.data = createBuffer(std::max<VkDeviceSize>(dataSize * 2, 64 * 1024),
@@ -590,6 +590,8 @@ bool Renderer::draw(Globals globals, glm::vec3 background, std::span<const MeshD
     memcpy(frame.data.mapped, &globals, sizeof globals);
     if (!sprites.empty())
         memcpy(static_cast<char*>(frame.data.mapped) + spriteOffset, sprites.data(), sprites.size_bytes());
+    if (!bones.empty())
+        memcpy(static_cast<char*>(frame.data.mapped) + boneOffset, bones.data(), bones.size_bytes());
     check(vmaFlushAllocation(allocator, frame.data.allocation, 0, dataSize), "vmaFlushAllocation");
 
     VkCommandBuffer cmd = frame.cmd;
@@ -634,7 +636,9 @@ bool Renderer::draw(Globals globals, glm::vec3 background, std::span<const MeshD
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshPipeline);
     for (const MeshDraw& draw : meshDraws) {
         const Mesh& mesh = meshes[draw.mesh];
-        MeshPush push{draw.transform, draw.color, frame.data.address, mesh.vertices.address, draw.texture};
+        VkDeviceAddress skin = draw.firstBone == UINT32_MAX
+                                   ? 0 : frame.data.address + boneOffset + draw.firstBone * sizeof(glm::mat4);
+        MeshPush push{draw.transform, draw.color, frame.data.address, mesh.vertices.address, skin, draw.texture};
         vkCmdPushConstants(cmd, pipelineLayout, pushStages, 0, sizeof push, &push);
         vkCmdBindIndexBuffer(cmd, mesh.indices.handle, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, mesh.indexCount, 1, 0, 0, 0);

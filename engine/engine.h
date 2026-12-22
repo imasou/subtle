@@ -4,6 +4,7 @@
 // World: right-handed, y is up, units are whatever you like.
 // Screen: pixels, (0,0) is top-left.
 // Colors: linear RGBA, 0 to 1.
+#include "animation.h"
 #include "audio.h"
 #include "physics.h"
 
@@ -47,10 +48,12 @@ struct Entity {
     // ticks, so an entity with a tick should only be moved there. `update` runs once per drawn frame.
     std::function<void(Entity& self, float dt)> tick, update;
     std::function<void(Entity& self, Entity& other)> onContact; // when two colliders start touching
+    std::function<void(Entity& self, const std::string& event)> onAnimation; // see Engine::addAnimationEvent
     bool dead = false; // set to true to remove the entity at the end of the tick or frame
 
     // Filled in by the engine.
     bool grounded = false;         // Character is standing on something
+    Animation animation;           // what Engine::play started
     // Where the entity was one tick ago.
     glm::vec3 previousPosition{0};
     glm::quat previousRotation = glm::identity<glm::quat>();
@@ -77,7 +80,7 @@ public:
     Engine& operator=(const Engine&) = delete;
 
     // Runs until the window closes or quit() is called.
-    // Each tick: `tick`, then every entity's tick, then physics. Each frame: due ticks, `update`, entity updates, drawing.
+    // Each tick: animations and their events, `tick`, then every entity's tick, then physics. Each frame: due ticks, `update`, entity updates, drawing.
     void run(std::function<void(float dt)> update = {}, std::function<void(float dt)> tick = {});
     void quit() { running = false; }
 
@@ -90,6 +93,18 @@ public:
     Model loadModel(const std::string& file);                             // glTF, OBJ, FBX, ...
     Sound loadSound(const std::string& file);                             // WAV, played through `audio`
     Model cube, sphere, plane;                                            // 1 unit across
+
+    // Skeletal animation, for models with bones. Clips and bones have the names from the file, and a wrong name throws.
+    // Playing the clip that is already playing changes nothing, so this can be called every tick.
+    void play(Entity& entity, std::string_view clip, const PlayOptions& options = {});
+    // Calls onAnimation when the clip gets to this moment: a footstep, or the start and end of a hit. Set these once
+    // after loading. They count for every entity with this model, while the clip is the newest one it plays.
+    void addAnimationEvent(Model model, std::string_view clip, float seconds, std::string event);
+    // Where a bone is: for hits, as of this tick, or for attaching what you draw, smoothed like drawnPosition.
+    BoneTransform bone(const Entity& entity, std::string_view name) const { return boneAt(entity, name, 1); }
+    BoneTransform drawnBone(const Entity& entity, std::string_view name) const {
+        return boneAt(entity, name, tickFraction);
+    }
 
     // 2D, drawn over the 3D world in call order. Call these every frame, from any update.
     void sprite(Texture texture, glm::vec2 position, glm::vec2 size, glm::vec4 color = glm::vec4(1),
@@ -128,6 +143,9 @@ private:
         glm::vec4 color{1};
     };
     void pollEvents();
+    glm::mat4 transform(const Entity& entity, float fraction) const;
+    BoneTransform boneAt(const Entity& entity, std::string_view name, float fraction) const;
+    void animate();
     void runTick(const std::function<void(float)>& tick);
     void removeDead();
     void render();
@@ -140,7 +158,8 @@ private:
     std::unique_ptr<Renderer> renderer;
     std::vector<std::unique_ptr<Entity>> entities;
     std::vector<std::vector<Part>> models;
-    std::vector<Geometry> geometry; // one per model
+    std::vector<Geometry> geometry;   // one per model
+    std::vector<Skeleton> skeletons; // one per model
     std::unordered_map<std::string, Texture> textureCache;
     std::unordered_map<std::string, Model> modelCache;
     std::unordered_map<std::string, Sound> soundCache;

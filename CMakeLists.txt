@@ -46,13 +46,14 @@ foreach(shader mesh.vert mesh.frag sprite.vert sprite.frag)
   list(APPEND SHADER_INCS ${SHADER_OUT}/${shader}.inc)
 endforeach()
 
-add_library(engine STATIC engine/audio.cpp engine/engine.cpp engine/net.cpp engine/physics.cpp
+add_library(engine STATIC engine/animation.cpp engine/audio.cpp engine/engine.cpp engine/net.cpp engine/physics.cpp
   engine/renderer.cpp engine/vma.cpp ${SHADER_INCS})
 target_include_directories(engine PUBLIC engine PRIVATE ${SHADER_OUT})
 target_compile_definitions(engine PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
 target_link_libraries(engine PUBLIC SDL3::SDL3 glm::glm
   PRIVATE Vulkan::Vulkan assimp::assimp Jolt GameNetworkingSockets::static)
-set_source_files_properties(engine/audio.cpp engine/engine.cpp engine/net.cpp engine/physics.cpp engine/renderer.cpp
+set_source_files_properties(engine/animation.cpp engine/audio.cpp engine/engine.cpp engine/net.cpp
+  engine/physics.cpp engine/renderer.cpp
   PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-missing-field-initializers")
 
 # Every folder in games/ becomes a program: build/<name>/<name>, with its assets next to it. Git ignores games/.
@@ -68,7 +69,7 @@ foreach(dir ${game_dirs})
 endforeach()
 
 enable_testing()
-foreach(test loop net netcode physics smoke)
+foreach(test animation loop net netcode physics smoke)
   add_executable(test_${test} tests/${test}.cpp)
   target_link_libraries(test_${test} PRIVATE engine)
   add_test(NAME ${test} COMMAND test_${test})
