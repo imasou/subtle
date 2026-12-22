@@ -33,8 +33,10 @@ On Arch Linux:
 
 ```sh
 sudo pacman -S --needed base-devel cmake ninja vulkan-headers vulkan-icd-loader vulkan-validation-layers \
-    shaderc sdl3 glm assimp vulkan-memory-allocator openssl protobuf
+    shaderc sdl3 glm assimp openssl protobuf
 ```
+
+Also install `vulkan-memory-allocator` from the AUR, or copy its single header, `vk_mem_alloc.h`, into `/usr/include`.
 
 On other systems, install the same libraries. SDL must be 3.4 or newer.
 
@@ -116,6 +118,7 @@ Each **frame** runs your `update` function, every entity's `update`, and then dr
 | `engine/engine.h` | Window, game loop, entities, assets, sprites, text, input |
 | `engine/physics.h` | Colliders, characters, raycasts |
 | `engine/net.h` | Messages between servers and clients |
+| `engine/netcode.h` | Helpers for client prediction, smooth remote players and lag compensation |
 | `engine/audio.h` | Sound effects and music |
 | `engine/renderer.*`, `engine/shaders/` | All the Vulkan code; games do not use it directly |
 | `tests/` | One program per area |
@@ -182,7 +185,7 @@ server. Do not ship an online game, or send passwords, before adding certificate
 
 **Next**
 - [ ] Skeletal animation: skinned glTF models, blending, animation events
-- [ ] Client-side prediction, and server rewind for checking hits
+- [x] Client-side prediction, and server rewind for checking hits
 - [ ] Server certificates and a login hook
 - [ ] Shadows
 
@@ -209,7 +212,7 @@ server. Do not ship an online game, or send passwords, before adding certificate
 
 **Project**
 - [ ] Windows support, and testing on AMD and Intel GPUs
-- [ ] Automatic builds and tests on GitHub
+- [x] Automatic builds and tests on GitHub
 
 Known limits in the code are marked with the condition for fixing them: `grep -rn "shortcut:" engine`
 

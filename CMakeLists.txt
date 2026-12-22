@@ -68,7 +68,7 @@ foreach(dir ${game_dirs})
 endforeach()
 
 enable_testing()
-foreach(test loop net physics smoke)
+foreach(test loop net netcode physics smoke)
   add_executable(test_${test} tests/${test}.cpp)
   target_link_libraries(test_${test} PRIVATE engine)
   add_test(NAME ${test} COMMAND test_${test})
