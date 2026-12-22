@@ -14,6 +14,7 @@ struct SDL_Window;
 struct Vertex {
     glm::vec3 position, normal;
     glm::vec2 uv;
+    glm::u8vec4 joints{0}, weights{0}; // weights add up to 255, only used when drawn with bones
 };
 
 struct Sprite {
@@ -34,6 +35,7 @@ struct MeshDraw {
     glm::mat4 transform;
     glm::vec4 color;
     uint32_t mesh, texture;
+    uint32_t firstBone = UINT32_MAX; // in the bones given to draw. The default is a mesh that does not bend
 };
 
 class Renderer {
@@ -49,7 +51,7 @@ public:
 
     // Returns false if the frame was skipped (minimized window, or swapchain being rebuilt).
     bool draw(Globals globals, glm::vec3 background, std::span<const MeshDraw> meshes,
-              std::span<const Sprite> sprites, const std::string& screenshotPath);
+              std::span<const glm::mat4> bones, std::span<const Sprite> sprites, const std::string& screenshotPath);
 
 private:
     struct Buffer {
@@ -73,7 +75,7 @@ private:
         VkCommandBuffer cmd{};
         VkSemaphore acquired{};
         VkFence done{};
-        Buffer data; // Globals, then sprites
+        Buffer data; // Globals, then sprites, then bones
     };
 
     void createDevice();

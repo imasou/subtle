@@ -3,5 +3,6 @@ layout(push_constant, scalar) uniform Push {
     vec4 color;
     Globals globals;
     Vertices vertices;
+    Bones bones; // 0 for meshes that do not bend
     uint tex;
 };
