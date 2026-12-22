@@ -1,0 +1,33 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [Debug, Release]
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel # has SDL 3.4 and the other libraries from the README
+    timeout-minutes: 45
+    steps:
+      # vulkan-swrast draws on the CPU, and Xvfb stands in for a screen.
+      - run: >
+          pacman -Syu --noconfirm --needed git cmake ninja vulkan-headers vulkan-icd-loader vulkan-validation-layers
+          shaderc sdl3 glm assimp openssl protobuf vulkan-swrast xorg-server-xvfb xorg-xauth
+      # The allocator is only in the AUR, and is a single header.
+      - run: |
+          curl -fsSL --retry 3 -o /usr/include/vk_mem_alloc.h \
+            https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/v3.5.0/include/vk_mem_alloc.h
+          echo "41a5897caee36a46d636873a1f6a2518371d4d419cd299d40457e63bde64ecea  /usr/include/vk_mem_alloc.h" | sha256sum -c
+      - uses: actions/checkout@v7
+      - run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }}
+      - run: cmake --build build
+      - run: xvfb-run -a ctest --test-dir build --output-on-failure
