@@ -25,6 +25,7 @@ struct Collider {
     float mass = 0;      // kg, 0 works it out from the size
     float friction = 0.5f;
     float bounce = 0;
+    bool manual = false; // Character only: moves when you call Physics::stepCharacter, not by itself every tick
 };
 
 struct RayHit {
@@ -49,6 +50,12 @@ public:
     // Both skip sensors.
     RayHit raycast(glm::vec3 from, glm::vec3 to, const Entity* ignore = nullptr) const;
     std::vector<Entity*> overlapSphere(glm::vec3 center, float radius, const Entity* ignore = nullptr) const;
+
+    // Moves one Character at once by its velocity and gravity, and updates position, velocity and grounded. Nothing
+    // else moves, so a client can replay its inputs: set those three to the server's values, then step once per input.
+    void stepCharacter(Entity& character, float dt);
+    // Teleports at once. Setting entity.position works too, but queries only notice that after the next step.
+    void place(Entity& entity, glm::vec3 position);
 
 private:
     friend class Engine;

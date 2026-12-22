@@ -149,6 +149,13 @@ struct Physics::World : JPH::ContactListener {
     }
 
     void stepCharacter(Item& item, glm::vec3 gravity, float dt);
+
+    // shortcut: looks through every body, keep an index on Entity when this shows up in a profile
+    Item& find(const Entity& entity) {
+        auto item = std::ranges::find(items, &entity, &Item::entity);
+        if (item == items.end()) throw std::runtime_error("This entity has no collider");
+        return *item;
+    }
 };
 
 Physics::Physics() {
@@ -214,8 +221,16 @@ void Physics::removeDead() {
 void Physics::World::stepCharacter(Item& item, glm::vec3 gravity, float dt) {
     Entity& entity = *item.entity;
     JPH::CharacterVirtual& character = *item.character;
-    if (entity.position != item.position) character.SetPosition(toJolt(entity.position));
+    bool moved = entity.position != item.position;
+    if (moved) character.SetPosition(toJolt(entity.position));
     if (entity.rotation != item.rotation) character.SetRotation(toJolt(entity.rotation));
+    // Jolt remembers contacts from the last step. After a teleport they are wrong. Manual characters never use them, so
+    // that a client replaying from position, velocity and grounded gets exactly what the server got.
+    if (moved || entity.collider.manual) {
+        character.SetLinearVelocity(toJolt(entity.velocity));
+        character.RefreshContacts(system.GetDefaultBroadPhaseLayerFilter(MovingLayer),
+                                  system.GetDefaultLayerFilter(MovingLayer), {}, {}, scratch);
+    }
 
     glm::vec3 velocity = entity.velocity;
     glm::vec3 moving = velocity;
@@ -242,13 +257,28 @@ void Physics::World::stepCharacter(Item& item, glm::vec3 gravity, float dt) {
     entity.velocity = velocity;
 }
 
+void Physics::stepCharacter(Entity& character, float dt) {
+    World::Item& item = world->find(character);
+    if (!item.character) throw std::runtime_error("stepCharacter needs a Character collider");
+    world->stepCharacter(item, gravity, dt);
+}
+
+void Physics::place(Entity& entity, glm::vec3 position) {
+    World::Item& item = world->find(entity);
+    entity.position = position; // differs from item.position, so the next step treats it as a teleport
+    if (item.character)
+        item.character->SetPosition(toJolt(position));
+    else
+        world->system.GetBodyInterface().SetPosition(item.body, toJolt(position), JPH::EActivation::DontActivate);
+}
+
 void Physics::step(float dt) {
     JPH::BodyInterface& bodies = world->system.GetBodyInterface();
     world->system.SetGravity(toJolt(gravity));
     for (World::Item& item : world->items) {
         Entity& entity = *item.entity;
         if (item.character) {
-            world->stepCharacter(item, gravity, dt);
+            if (!entity.collider.manual) world->stepCharacter(item, gravity, dt);
         } else if (entity.collider.motion == Collider::Kinematic) {
             bodies.MoveKinematic(item.body, toJolt(entity.position), toJolt(entity.rotation), dt);
         } else {
