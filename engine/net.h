@@ -16,6 +16,7 @@
 
 using Peer = uint32_t;
 constexpr Peer serverPeer = 0; // clients get 1, 2, 3, ... and the same number is never reused
+constexpr size_t maxMessageSize = 512 * 1024 - 1; // bytes in one message
 
 struct NetEvent {
     enum Type { Connected, Disconnected, Message } type; // a failed connection attempt is also Disconnected
@@ -25,7 +26,8 @@ struct NetEvent {
 
 class Net {
 public:
-    // stunServers: comma-separated "host:port" list. Direct links outside a LAN need at least one.
+    // stunServers: comma-separated "host:port" list. Direct links outside a LAN need at least one. Network settings
+    // apply to the whole program, so only the list given to the first Net counts.
     explicit Net(const std::string& stunServers = "");
     ~Net();
     Net(const Net&) = delete;
@@ -35,14 +37,16 @@ public:
     void connect(const std::string& address); // numeric, like "127.0.0.1:27015"
     std::vector<NetEvent> poll();
 
-    // Reliable messages always arrive, in order. Unreliable ones may be lost but never wait: use them for state
-    // that the next message replaces anyway.
+    // Reliable messages arrive in order. Unreliable ones may be lost but never wait: use them for state that the next
+    // message replaces anyway. A message over maxMessageSize throws. A peer so far behind that more than 8 MiB of
+    // reliable messages wait for it is disconnected, rather than losing one silently.
     void send(Peer peer, std::span<const uint8_t> data, bool reliable = true);
     void broadcast(std::span<const uint8_t> data, bool reliable = true); // to every connected peer
+    // Messages already sent still go out, as long as this Net lives long enough to send them.
     void disconnect(Peer peer);
 
     // Server only: lets two clients talk directly. Each gets a Connected event for the other, or Disconnected if
-    // their routers make it impossible. They learn each other's IP address.
+    // their routers make it impossible. They learn each other's IP address. Call it again to retry a lost link.
     void link(Peer a, Peer b);
 
     Peer id() const; // this client's own number, known once connected
@@ -58,6 +62,7 @@ private:
 
 // Packs values into a message:  Writer w; w << uint8_t(1) << position << name; net.send(peer, w);
 // shortcut: raw little-endian memory, fine between PC, console and phone CPUs
+// Structs go as they are in memory, including any padding bytes between members, so send structs without gaps.
 class Writer {
 public:
     template <class T>

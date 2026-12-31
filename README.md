@@ -205,7 +205,8 @@ int main(int argc, char** argv) {
   pass a STUN server to `Net`; some routers will still prevent a direct link.
 
 **Security:** traffic is encrypted, but nobody's identity is proven, so someone in the middle could pose as your
-server. Do not ship an online game, or send passwords, before adding certificates and logins.
+server. Anyone can also take every player slot from a single address. Do not ship an online game, or send passwords,
+before adding certificates and logins.
 
 ## Roadmap
 

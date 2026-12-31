@@ -130,9 +130,10 @@ public:
     Rewind(const Rewind&) = delete;
     Rewind& operator=(const Rewind&) = delete;
     ~Rewind() {
-        for (auto [body, position] : moved) physics.place(*body, position);
+        // Newest first, so that a body moved twice ends up where it started.
+        for (; !moved.empty(); moved.pop_back()) physics.place(*moved.back().first, moved.back().second);
     }
-    void move(Entity& body, glm::vec3 position) { // once per body
+    void move(Entity& body, glm::vec3 position) {
         moved.emplace_back(&body, body.position);
         physics.place(body, position);
     }

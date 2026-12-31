@@ -11,7 +11,61 @@ static void require(bool ok, const char* what) {
 }
 static bool near(float a, float b, float tolerance = 0.06f) { return glm::abs(a - b) < tolerance; }
 
+// Resting bodies are asleep, and must still notice when what they rest on changes.
+static void checkWaking() {
+    enum Change { Removed, Moved, Placed, Gravity };
+    for (Change change : {Removed, Moved, Placed, Gravity}) {
+        Engine engine({.headless = true});
+        Entity& floor = engine.spawn(
+            {.position = {0, -0.5f, 0}, .scale = {10, 1, 10}, .collider = {.shape = Collider::Box}});
+        Entity& box = engine.spawn(
+            {.position = {0, 0.5f, 0}, .collider = {.shape = Collider::Box, .motion = Collider::Dynamic}});
+        int ticks = 0;
+        engine.run({}, [&](float) {
+            if (++ticks == 150) {
+                require(near(box.position.y, 0.5f), "the box rests");
+                if (change == Removed) floor.dead = true;
+                if (change == Moved) floor.position.y = -5;
+                if (change == Placed) engine.physics.place(floor, {0, -5, 0});
+                if (change == Gravity) engine.physics.gravity = {0, 9.81f, 0};
+            }
+            if (ticks == 210) engine.quit();
+        });
+        require(change == Gravity ? box.position.y > 1.5f : box.position.y < -0.5f, "a sleeping box wakes up");
+    }
+}
+
+// What reports contacts, and that crossing from one triangle of a mesh to the next is not a new contact.
+static void checkContacts() {
+    Engine engine({.headless = true});
+    int ball = 0, walking = 0, sensed = 0;
+    engine.spawn({.scale = glm::vec3(20), .model = engine.plane, .collider = {.shape = Collider::Mesh}});
+    Entity& roller = engine.spawn({.position = {-4, 0.5f, 1},
+                                   .collider = {.shape = Collider::Sphere, .motion = Collider::Dynamic},
+                                   .onContact = [&](Entity&, Entity&) { ball++; }});
+    roller.velocity = {6, 0, 0};
+    engine.spawn({.position = {3, 1, -5}, .collider = {.shape = Collider::Box}});
+    engine.spawn({.position = {0, 0.9f, -5},
+                  .collider = {.shape = Collider::Capsule, .motion = Collider::Character, .size = {0.6f, 1.8f, 0.6f}},
+                  .tick = [](Entity& self, float) { self.velocity = {3, self.velocity.y, 0}; },
+                  .onContact = [&](Entity&, Entity&) { walking++; }});
+    engine.spawn({.position = {5, 1, 5},
+                  .collider = {.shape = Collider::Box, .motion = Collider::Kinematic},
+                  .onContact = [&](Entity&, Entity&) { sensed++; }});
+    engine.spawn({.position = {5, 1, 5}, .collider = {.shape = Collider::Box, .sensor = true}});
+    int ticks = 0;
+    engine.run({}, [&](float) {
+        if (++ticks == 90) engine.quit();
+    });
+    require(roller.position.x > 1, "the ball rolled across both triangles");
+    require(ball == 1, "one contact with a whole mesh");
+    require(walking == 0, "a character does not report a wall");
+    require(sensed == 1, "a kinematic body reports a sensor");
+}
+
 int main() {
+    checkWaking();
+    checkContacts();
     Engine engine({.headless = true});
     auto solid = [&](glm::vec3 position, glm::vec3 size) -> Entity& {
         return engine.spawn({.position = position, .scale = size, .collider = {.shape = Collider::Box}});

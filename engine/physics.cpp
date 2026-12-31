@@ -22,6 +22,7 @@
 #include <SDL3/SDL_log.h>
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -133,6 +134,9 @@ struct Physics::World : JPH::ContactListener {
     std::vector<Item> items;
     std::mutex contactMutex;
     std::vector<std::pair<Entity*, Entity*>> contacts;
+    // How many parts of two bodies touch. A mesh has many, and only the first one is news.
+    std::map<std::pair<JPH::BodyID, JPH::BodyID>, int> touching;
+    glm::vec3 lastGravity{0, -9.81f, 0};
 
     World() {
         system.Init(maxBodies, 0, maxBodyPairs, maxContacts, broadLayers, broadFilter, pairFilter);
@@ -145,7 +149,28 @@ struct Physics::World : JPH::ContactListener {
         auto* first = reinterpret_cast<Entity*>(a.GetUserData());
         auto* second = reinterpret_cast<Entity*>(b.GetUserData());
         std::lock_guard lock(contactMutex);
-        contacts.push_back(std::minmax(first, second));
+        if (touching[std::minmax(a.GetID(), b.GetID())]++ == 0) contacts.push_back(std::minmax(first, second));
+    }
+
+    void OnContactRemoved(const JPH::SubShapeIDPair& pair) override {
+        std::lock_guard lock(contactMutex);
+        auto it = touching.find(std::minmax(pair.GetBody1ID(), pair.GetBody2ID()));
+        if (it != touching.end() && --it->second == 0) touching.erase(it);
+    }
+
+    // Jolt lets resting bodies sleep, and does not notice by itself that what they rest on changed.
+    void wakeAround(JPH::BodyID body) {
+        JPH::BodyInterface& bodies = system.GetBodyInterface();
+        JPH::AABox bounds = bodies.GetTransformedShape(body).GetWorldSpaceBounds();
+        bounds.ExpandBy(JPH::Vec3::sReplicate(0.1f));
+        bodies.ActivateBodiesInAABox(bounds, {}, {});
+    }
+
+    // Moves a body that does not move by itself, and wakes what rested on it or is now in the way.
+    void moveStatic(JPH::BodyID body, JPH::Vec3 position, JPH::Quat rotation) {
+        wakeAround(body);
+        system.GetBodyInterface().SetPositionAndRotation(body, position, rotation, JPH::EActivation::DontActivate);
+        wakeAround(body);
     }
 
     void stepCharacter(Item& item, glm::vec3 gravity, float dt);
@@ -210,7 +235,10 @@ void Physics::add(Entity& entity, const Geometry* geometry) {
 void Physics::removeDead() {
     std::erase_if(world->items, [&](World::Item& item) {
         if (!item.entity->dead) return false;
-        if (!item.character) {
+        if (item.character) {
+            world->wakeAround(item.character->GetInnerBodyID());
+        } else {
+            world->wakeAround(item.body);
             world->system.GetBodyInterface().RemoveBody(item.body);
             world->system.GetBodyInterface().DestroyBody(item.body);
         }
@@ -268,6 +296,8 @@ void Physics::place(Entity& entity, glm::vec3 position) {
     entity.position = position; // differs from item.position, so the next step treats it as a teleport
     if (item.character)
         item.character->SetPosition(toJolt(position));
+    else if (entity.collider.motion == Collider::Static)
+        world->moveStatic(item.body, toJolt(position), toJolt(entity.rotation));
     else
         world->system.GetBodyInterface().SetPosition(item.body, toJolt(position), JPH::EActivation::DontActivate);
 }
@@ -275,6 +305,11 @@ void Physics::place(Entity& entity, glm::vec3 position) {
 void Physics::step(float dt) {
     JPH::BodyInterface& bodies = world->system.GetBodyInterface();
     world->system.SetGravity(toJolt(gravity));
+    if (gravity != world->lastGravity) {
+        world->lastGravity = gravity;
+        for (World::Item& item : world->items)
+            if (!item.character && item.entity->collider.motion == Collider::Dynamic) bodies.ActivateBody(item.body);
+    }
     for (World::Item& item : world->items) {
         Entity& entity = *item.entity;
         if (item.character) {
@@ -283,10 +318,11 @@ void Physics::step(float dt) {
             bodies.MoveKinematic(item.body, toJolt(entity.position), toJolt(entity.rotation), dt);
         } else {
             if (entity.position != item.position || entity.rotation != item.rotation) {
-                bodies.SetPositionAndRotation(item.body, toJolt(entity.position), toJolt(entity.rotation),
-                                              entity.collider.motion == Collider::Static
-                                                  ? JPH::EActivation::DontActivate
-                                                  : JPH::EActivation::Activate);
+                if (entity.collider.motion == Collider::Static)
+                    world->moveStatic(item.body, toJolt(entity.position), toJolt(entity.rotation));
+                else
+                    bodies.SetPositionAndRotation(item.body, toJolt(entity.position), toJolt(entity.rotation),
+                                                  JPH::EActivation::Activate);
                 item.position = entity.position;
                 item.rotation = entity.rotation;
             }

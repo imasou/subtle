@@ -34,6 +34,15 @@ add_subdirectory(third_party/gns EXCLUDE_FROM_ALL SYSTEM)
 target_compile_options(Jolt PRIVATE -O2)
 target_compile_options(GameNetworkingSockets_s PRIVATE -O2)
 
+# Memory and undefined-behaviour checks for the framework, games and tests. The libraries above are left out: they
+# have known findings of their own. No vptr check, as GameNetworkingSockets is built without RTTI.
+option(SUBTLE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(SUBTLE_SANITIZE)
+  set(sanitizers -fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=all)
+  add_compile_options(${sanitizers} -fno-omit-frame-pointer)
+  add_link_options(${sanitizers})
+endif()
+
 # Shaders are compiled to SPIR-V and embedded in the binary.
 set(SHADER_DIR ${CMAKE_SOURCE_DIR}/engine/shaders)
 set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)

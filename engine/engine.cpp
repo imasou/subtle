@@ -61,7 +61,9 @@ Engine::~Engine() {
     audio.close(); // before SDL_Quit
     SDL_CloseGamepad(gamepad);
     SDL_DestroyWindow(window);
-    SDL_Quit();
+    // Only what this Engine started: SDL counts, so another Engine keeps running.
+    SDL_QuitSubSystem(window ? SDL_INIT_VIDEO | SDL_INIT_GAMEPAD : SDL_INIT_EVENTS);
+    if (!SDL_WasInit(0)) SDL_Quit();
 }
 
 void Engine::run(std::function<void(float)> update, std::function<void(float)> tick) {
@@ -91,6 +93,7 @@ void Engine::run(std::function<void(float)> update, std::function<void(float)> t
         audio.update(camera.position, glm::normalize(glm::cross(camera.target - camera.position, {0, 1, 0})));
         render();
     }
+    running = true; // so that run can be called again
 }
 
 void Engine::runTick(const std::function<void(float)>& tick) {
@@ -119,22 +122,22 @@ void Engine::animate() {
             continue;
         }
         passed.clear();
-        skeletons[entity.model.id].advance(entity.animation, tickLength, passed);
+        models[entity.model.id].skeleton.advance(entity.animation, tickLength, passed);
         entity.animation.rootMotion = entity.rotation * (entity.scale * entity.animation.rootMotion);
         for (const std::string& event : passed)
             if (!entity.dead && entity.onAnimation) entity.onAnimation(entity, event);
     }
 }
 
-static const Skeleton& skeletonOf(const std::vector<Skeleton>& skeletons, Model model) {
-    if (model.id >= skeletons.size() || skeletons[model.id].bones.empty())
+const Skeleton& Engine::skeletonOf(Model model) const {
+    if (model.id >= models.size() || models[model.id].skeleton.bones.empty())
         throw std::runtime_error("This model has no bones");
-    return skeletons[model.id];
+    return models[model.id].skeleton;
 }
 
 void Engine::play(Entity& entity, std::string_view clip, const PlayOptions& options) {
     if (!(options.speed >= 0)) throw std::runtime_error("Animation speed must be 0 or more");
-    uint32_t id = skeletonOf(skeletons, entity.model).findClip(clip);
+    uint32_t id = skeletonOf(entity.model).findClip(clip);
     Animation& animation = entity.animation;
     if (animation.model != entity.model.id) animation = {.model = entity.model.id};
     std::vector<Animation::Layer>& layers = animation.layers;
@@ -145,8 +148,8 @@ void Engine::play(Entity& entity, std::string_view clip, const PlayOptions& opti
 }
 
 void Engine::addAnimationEvent(Model model, std::string_view clip, float seconds, std::string event) {
-    uint32_t id = skeletonOf(skeletons, model).findClip(clip);
-    Skeleton::Clip& target = skeletons[model.id].clips[id];
+    uint32_t id = skeletonOf(model).findClip(clip);
+    Skeleton::Clip& target = models[model.id].skeleton.clips[id];
     if (!(seconds >= 0 && seconds <= target.duration))
         throw std::runtime_error("The event " + event + " is outside of the animation " + target.name);
     auto later = std::ranges::upper_bound(target.events, double(seconds), {}, &Skeleton::Event::time);
@@ -154,7 +157,7 @@ void Engine::addAnimationEvent(Model model, std::string_view clip, float seconds
 }
 
 BoneTransform Engine::boneAt(const Entity& entity, std::string_view name, float fraction) const {
-    const Skeleton& skeleton = skeletonOf(skeletons, entity.model);
+    const Skeleton& skeleton = skeletonOf(entity.model);
     int node = skeleton.findNode(name);
     // shortcut: works out the whole pose for one bone, keep poses per tick when many bones are read
     glm::mat4 matrix = transform(entity, fraction) * skeleton.pose(currentAnimation(entity), fraction)[node];
@@ -184,7 +187,7 @@ void Engine::pollEvents() {
             SDL_free(ids);
         }
         if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) pressedKeys[event.key.scancode] = true;
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) pressedButtons |= 1u << event.button.button;
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button < 32) pressedButtons |= 1u << event.button.button;
         if (event.type == SDL_EVENT_MOUSE_MOTION) mouseMotion += glm::vec2(event.motion.xrel, event.motion.yrel);
     }
 }
@@ -213,12 +216,13 @@ void Engine::render() {
         if (entity->model.id >= models.size()) continue;
         glm::mat4 place = transform(*entity, tickFraction);
         uint32_t firstBone = UINT32_MAX;
-        if (const Skeleton& skeleton = skeletons[entity->model.id]; !skeleton.bones.empty()) {
+        const ModelData& model = models[entity->model.id];
+        if (const Skeleton& skeleton = model.skeleton; !skeleton.bones.empty()) {
             firstBone = uint32_t(bones.size());
             std::vector<glm::mat4> pose = skeleton.pose(currentAnimation(*entity), tickFraction);
             for (const Skeleton::Bone& bone : skeleton.bones) bones.push_back(pose[bone.node] * bone.offset);
         }
-        for (const Part& part : models[entity->model.id])
+        for (const Part& part : model.parts)
             draws.push_back({place, part.color * entity->color, part.mesh,
                              entity->texture.id ? entity->texture.id : part.texture.id, firstBone});
     }
@@ -236,7 +240,7 @@ Entity& Engine::spawn(Entity entity) {
     entity.previousRotation = entity.rotation;
     auto owned = std::make_unique<Entity>(std::move(entity)); // only kept if its collider is valid
     if (owned->collider.shape != Collider::None)
-        physics.add(*owned, owned->model.id < geometry.size() ? &geometry[owned->model.id] : nullptr);
+        physics.add(*owned, owned->model.id < models.size() ? &models[owned->model.id].geometry : nullptr);
     return *entities.emplace_back(std::move(owned));
 }
 
@@ -264,8 +268,8 @@ Sound Engine::loadSound(const std::string& file) {
     return soundCache[file] = audio.load(assetPath(file).string());
 }
 
-uint32_t Engine::uploadMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices) {
-    Geometry& shape = geometry.back();
+uint32_t Engine::uploadMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices,
+                            Geometry& shape) {
     uint32_t first = uint32_t(shape.positions.size());
     for (const Vertex& vertex : vertices) shape.positions.push_back(vertex.position);
     for (uint32_t index : indices) shape.indices.push_back(first + index);
@@ -321,8 +325,7 @@ Model Engine::loadModel(const std::string& file) {
     } else {
         for (unsigned m = 0; m < scene->mNumMeshes; m++) meshes.push_back({scene->mMeshes[m], {}, {}});
     }
-    geometry.emplace_back();
-    std::vector<Part> parts;
+    ModelData model; // added only when complete, so a failed load leaves nothing behind
     for (const SkinnedMesh& source : meshes) {
         const aiMesh& mesh = *source.mesh;
         std::vector<uint32_t> indices;
@@ -345,11 +348,11 @@ Model Engine::loadModel(const std::string& file) {
         const aiMaterial& material = *scene->mMaterials[mesh.mMaterialIndex];
         aiColor4D color(1, 1, 1, 1);
         if (material.Get(AI_MATKEY_BASE_COLOR, color) != AI_SUCCESS) material.Get(AI_MATKEY_COLOR_DIFFUSE, color);
-        size_t first = geometry.back().positions.size();
-        parts.push_back({uploadMesh(vertices, indices), materialTexture(material),
-                         {color.r, color.g, color.b, color.a}});
+        size_t first = model.geometry.positions.size();
+        model.parts.push_back({uploadMesh(vertices, indices, model.geometry), materialTexture(material),
+                               {color.r, color.g, color.b, color.a}});
         for (size_t v = 0; skinned && v < vertices.size(); v++) { // colliders use the rest pose
-            glm::vec3& position = geometry.back().positions[first + v];
+            glm::vec3& position = model.geometry.positions[first + v];
             glm::vec4 rest{0};
             for (int i = 0; i < 4; i++) {
                 const Skeleton::Bone& bone = skeleton.bones[vertices[v].joints[i]];
@@ -358,16 +361,16 @@ Model Engine::loadModel(const std::string& file) {
             position = rest;
         }
     }
-    skeletons.push_back(std::move(skeleton));
-    models.push_back(std::move(parts));
+    model.skeleton = std::move(skeleton);
+    models.push_back(std::move(model));
     return modelCache[file] = Model{uint32_t(models.size() - 1)};
 }
 
 void Engine::createPrimitives() {
     auto add = [&](const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices) {
-        geometry.emplace_back();
-        skeletons.emplace_back();
-        models.push_back({Part{.mesh = uploadMesh(vertices, indices), .texture = {}}});
+        ModelData model;
+        model.parts.push_back({.mesh = uploadMesh(vertices, indices, model.geometry), .texture = {}});
+        models.push_back(std::move(model));
         return Model{uint32_t(models.size() - 1)};
     };
     // A 1x1 square facing `normal`, pushed `offset` along it.
@@ -430,6 +433,7 @@ void Engine::createFont() {
 
 void Engine::sprite(Texture texture, glm::vec2 position, glm::vec2 size, glm::vec4 color, float rotation,
                     glm::vec4 uv) {
+    if (!renderer) return; // nothing would ever draw or clear them
     sprites.push_back({position, size, uv, color, texture.id, rotation});
 }
 

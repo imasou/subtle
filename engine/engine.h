@@ -40,14 +40,17 @@ struct Entity {
     glm::vec3 scale{1};
     Model model;
     Texture texture; // replaces the model's own texture, if set
-    glm::vec4 color{1};
+    glm::vec4 color{1};  // alpha has no effect on 3D models
     Collider collider;     // optional, and fixed once spawned
     glm::vec3 velocity{0}; // Dynamic and Character colliders only
     // Behaviour. None of these may reassign itself while running.
     // `tick` runs at a fixed rate: use it for movement and game rules. The drawn position is smoothed between
-    // ticks, so an entity with a tick should only be moved there. `update` runs once per drawn frame.
+    // ticks, so an entity with a tick or a collider should only be moved in tick. `update` runs once per drawn frame.
     std::function<void(Entity& self, float dt)> tick, update;
-    std::function<void(Entity& self, Entity& other)> onContact; // when two colliders start touching
+    // Called when two colliders start touching: a Dynamic body with anything, or a sensor with a Character, Kinematic
+    // or Dynamic body. Nothing else reports, so a Character does not notice walls or other Characters: give it a
+    // sensor, or use physics.overlapSphere. Bodies that fell asleep while touching report again when they wake up.
+    std::function<void(Entity& self, Entity& other)> onContact;
     std::function<void(Entity& self, const std::string& event)> onAnimation; // see Engine::addAnimationEvent
     bool dead = false; // set to true to remove the entity at the end of the tick or frame
 
@@ -106,7 +109,7 @@ public:
         return boneAt(entity, name, tickFraction);
     }
 
-    // 2D, drawn over the 3D world in call order. Call these every frame, from any update.
+    // 2D, drawn over the 3D world in call order. Call these every frame, from any update: from tick, nothing is drawn.
     void sprite(Texture texture, glm::vec2 position, glm::vec2 size, glm::vec4 color = glm::vec4(1),
                 float rotation = 0, glm::vec4 uv = {0, 0, 1, 1});
     void text(std::string_view text, glm::vec2 position, float size = 16, glm::vec4 color = glm::vec4(1));
@@ -116,7 +119,7 @@ public:
     bool keyDown(SDL_Scancode key) const;
     bool keyPressed(SDL_Scancode key) const { return pressedKeys[key]; }
     bool mouseDown(int button) const;
-    bool mousePressed(int button) const { return pressedButtons & (1u << button); }
+    bool mousePressed(int button) const { return button < 32 && (pressedButtons & (1u << button)); }
     glm::vec2 mousePosition() const;
     glm::vec2 mouseDelta() const { return mouseMotion; }
     // The first connected gamepad. Sticks range over -1 to 1 (y is down) with a dead zone, triggers over 0 to 1.
@@ -142,14 +145,20 @@ private:
         Texture texture;
         glm::vec4 color{1};
     };
+    struct ModelData {
+        std::vector<Part> parts;
+        Geometry geometry; // for Mesh colliders
+        Skeleton skeleton;
+    };
     void pollEvents();
     glm::mat4 transform(const Entity& entity, float fraction) const;
+    const Skeleton& skeletonOf(Model model) const; // throws if it has no bones
     BoneTransform boneAt(const Entity& entity, std::string_view name, float fraction) const;
     void animate();
     void runTick(const std::function<void(float)>& tick);
     void removeDead();
     void render();
-    uint32_t uploadMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);
+    uint32_t uploadMesh(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices, Geometry& geometry);
     void createPrimitives();
     void createFont();
     std::filesystem::path assetPath(const std::string& file) const;
@@ -157,9 +166,7 @@ private:
     SDL_Window* window{};
     std::unique_ptr<Renderer> renderer;
     std::vector<std::unique_ptr<Entity>> entities;
-    std::vector<std::vector<Part>> models;
-    std::vector<Geometry> geometry;   // one per model
-    std::vector<Skeleton> skeletons; // one per model
+    std::vector<ModelData> models;
     std::unordered_map<std::string, Texture> textureCache;
     std::unordered_map<std::string, Model> modelCache;
     std::unordered_map<std::string, Sound> soundCache;
