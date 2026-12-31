@@ -14,6 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         type: [Debug, Release]
+        sanitize: ["OFF"]
+        include:
+          # Memory and undefined-behaviour checks.
+          - type: Debug
+            sanitize: "ON"
     runs-on: ubuntu-latest
     container: archlinux:base-devel # has SDL 3.4 and the other libraries from the README
     timeout-minutes: 45
@@ -28,6 +33,15 @@ jobs:
             https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/v3.5.0/include/vk_mem_alloc.h
           echo "41a5897caee36a46d636873a1f6a2518371d4d419cd299d40457e63bde64ecea  /usr/include/vk_mem_alloc.h" | sha256sum -c
       - uses: actions/checkout@v7
-      - run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }}
+      # The README's sample programs become games, so that they keep compiling.
+      - run: |
+          awk '/^<!-- sample: /{ name = $3; next }
+               name != "" && /^```cpp/ { out = "games/" name; system("mkdir -p " out "/assets"); out = out "/main.cpp"; next }
+               name != "" && /^```/ { name = ""; out = ""; next }
+               out != "" { print > out }' README.md
+          test -s games/hello/main.cpp && test -s games/multiplayer/main.cpp
+      - run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DSUBTLE_SANITIZE=${{ matrix.sanitize }}
       - run: cmake --build build
       - run: xvfb-run -a ctest --test-dir build --output-on-failure
+        env:
+          ASAN_OPTIONS: detect_leaks=0 # the leak check reports the software graphics driver

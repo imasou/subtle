@@ -23,6 +23,8 @@ enum Kind : uint8_t {
 
 using Signals = std::vector<std::pair<Peer, std::vector<uint8_t>>>;
 
+static_assert(maxMessageSize + 1 == k_cbMaxSteamNetworkingSocketsMessageSizeSend); // one byte is the Kind
+
 struct Outbox { // filled by library threads, emptied by poll
     std::mutex mutex;
     Signals signals;
@@ -55,6 +57,8 @@ void startLibrary(const std::string& stunServers) {
         throw std::runtime_error(std::string("Cannot start networking: ") + error);
     }
     auto* utils = SteamNetworkingUtils();
+    // Room for reliable messages that wait for a slow connection. The library's 512 KiB fills in one busy tick.
+    utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, 8 * 1024 * 1024);
     utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
     utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,
                                      k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_All);
@@ -86,21 +90,26 @@ struct Net::State {
         if (it == peers.end()) return;
         std::vector<uint8_t> packet{kind};
         packet.insert(packet.end(), data.begin(), data.end());
-        SteamNetworkingSockets()->SendMessageToConnection(
+        EResult result = SteamNetworkingSockets()->SendMessageToConnection(
             it->second.handle, packet.data(), uint32_t(packet.size()),
             reliable ? k_nSteamNetworkingSend_ReliableNoNagle : k_nSteamNetworkingSend_UnreliableNoNagle, nullptr);
+        // A lost reliable message breaks the promise that they arrive, so give up on the connection. Other failures
+        // mean it is already closing, which the status callback handles.
+        if (reliable && result == k_EResultLimitExceeded) drop(peer, !isServer() || it->second.ready, false);
     }
 
-    void drop(Peer peer, bool report) {
+    // `linger` lets what is already queued go out before the connection closes.
+    void drop(Peer peer, bool report, bool linger = true) {
         auto it = peers.find(peer);
         if (it == peers.end()) return;
-        SteamNetworkingSockets()->CloseConnection(it->second.handle, 0, nullptr, false);
+        SteamNetworkingSockets()->CloseConnection(it->second.handle, 0, nullptr, linger);
         peers.erase(it);
         std::erase_if(introduced, [&](auto pair) { return pair.first == peer || pair.second == peer; });
         if (report) events.push_back({NetEvent::Disconnected, peer, {}});
     }
 
     void ready(Peer peer) {
+        if (!peers.contains(peer)) return; // dropped while greeting it
         peers.at(peer).ready = true;
         events.push_back({NetEvent::Connected, peer, {}});
     }
@@ -272,19 +281,24 @@ std::vector<NetEvent> Net::poll() {
 }
 
 void Net::send(Peer peer, std::span<const uint8_t> data, bool reliable) {
+    if (data.size() > maxMessageSize)
+        throw std::runtime_error("Message of " + std::to_string(data.size()) + " bytes is too big, split it up");
     auto it = state->peers.find(peer);
     if (it != state->peers.end() && it->second.ready) state->sendKind(peer, Game, data, reliable);
 }
 
 void Net::broadcast(std::span<const uint8_t> data, bool reliable) {
-    for (auto& [peer, link] : state->peers) send(peer, data, reliable);
+    std::vector<Peer> ids; // a failed send drops its peer
+    for (auto& [peer, link] : state->peers) ids.push_back(peer);
+    for (Peer peer : ids) send(peer, data, reliable);
 }
 
 void Net::disconnect(Peer peer) { state->drop(peer, true); }
 
 void Net::link(Peer a, Peer b) {
     if (!state->isServer() || a == b || !state->peers.contains(a) || !state->peers.contains(b)) return;
-    if (!state->introduced.insert(std::minmax(a, b)).second) return;
+    // Sent every time, so that a link that failed can be tried again. A client ignores it while the link is up.
+    state->introduced.insert(std::minmax(a, b));
     state->sendKind(b, Link, Writer() << a << uint8_t(0), true);
     state->sendKind(a, Link, Writer() << b << uint8_t(1), true);
 }

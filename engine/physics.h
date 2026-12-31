@@ -21,6 +21,7 @@ struct Collider {
     // Full size, multiplied by the entity's scale. The default fits the built-in shapes.
     // Sphere: x is the diameter. Capsule: x is the diameter, y the total height.
     glm::vec3 size{1};
+    // sensor, friction and bounce do nothing on a Character.
     bool sensor = false; // reports contacts but lets everything through
     float mass = 0;      // kg, 0 works it out from the size
     float friction = 0.5f;
@@ -55,6 +56,7 @@ public:
     // else moves, so a client can replay its inputs: set those three to the server's values, then step once per input.
     void stepCharacter(Entity& character, float dt);
     // Teleports at once. Setting entity.position works too, but queries only notice that after the next step.
+    // Set entity.previousPosition as well, or it is drawn sliding there for one tick.
     void place(Entity& entity, glm::vec3 position);
 
 private:

@@ -156,12 +156,16 @@ void Renderer::createDevice() {
     vkEnumeratePhysicalDevices(instance, &gpuCount, nullptr);
     std::vector<VkPhysicalDevice> gpus(gpuCount);
     vkEnumeratePhysicalDevices(instance, &gpuCount, gpus.data());
+    int best = -1; // a graphics card first, a software driver last
     for (VkPhysicalDevice candidate : gpus) {
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(candidate, &properties);
         if (properties.apiVersion < VK_API_VERSION_1_3) continue;
-        bool discrete = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-        if (gpu && !discrete) continue;
+        int rank = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 3
+                   : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
+                   : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU            ? 0
+                                                                                     : 1;
+        if (rank <= best) continue;
 
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &familyCount, nullptr);
@@ -173,6 +177,7 @@ void Renderer::createDevice() {
             if (canPresent && (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
                 gpu = candidate;
                 queueFamily = i;
+                best = rank;
                 break;
             }
         }
@@ -194,7 +199,8 @@ void Renderer::createDevice() {
                                                 .bufferDeviceAddress = true};
     VkPhysicalDeviceFeatures2 features{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                        .pNext = &features12,
-                                       .features = {.samplerAnisotropy = true}};
+                                       .features = {.samplerAnisotropy = true,
+                                                    .shaderSampledImageArrayDynamicIndexing = true}};
     float priority = 1;
     VkDeviceQueueCreateInfo queueInfo{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                       .queueFamilyIndex = queueFamily,
@@ -491,6 +497,15 @@ Renderer::Buffer Renderer::uploadBuffer(const void* data, VkDeviceSize size, VkB
     submitNow([&](VkCommandBuffer cmd) {
         VkBufferCopy copy{.size = size};
         vkCmdCopyBuffer(cmd, staging.handle, buffer.handle, 1, &copy);
+        // Makes the copy visible to the draws that read the buffer later.
+        VkMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                                 .srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                 .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                 .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                 .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT};
+        VkDependencyInfo dependency{
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &barrier};
+        vkCmdPipelineBarrier2(cmd, &dependency);
     });
     destroyBuffer(staging);
     return buffer;

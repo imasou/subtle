@@ -21,6 +21,7 @@ public:
     void play(Sound sound, float volume = 1, bool loop = false);
     // Quieter with distance from the camera, panned left or right. `range` is where it falls silent.
     void playAt(Sound sound, glm::vec3 position, float range = 30, float volume = 1);
+    void stop(Sound sound); // every playing copy of it, such as looping music
     void stopAll();
     size_t playing() const { return voices.size(); }
 
@@ -38,6 +39,7 @@ private:
     void update(glm::vec3 listener, glm::vec3 right);
 
     uint32_t device = 0;
+    bool initialized = false;
     std::vector<std::vector<glm::vec2>> sounds; // stereo samples at 48 kHz
     std::vector<Voice> voices;
     glm::vec3 listener{0}, right{1, 0, 0};

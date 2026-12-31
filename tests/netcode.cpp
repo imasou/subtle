@@ -170,6 +170,13 @@ static void checkRewind() {
 
     engine.physics.place(target, {-20, 0, 0});
     require(shoot(-20) && !shoot(now), "queries see a placed entity at once");
+    {
+        Rewind rewind(engine.physics);
+        rewind.move(target, {-30, 0, 0});
+        rewind.move(target, {-40, 0, 0});
+    }
+    require(target.position.x == -20, "a body moved twice goes back to where it started");
+
     bool threw = false;
     try {
         engine.physics.stepCharacter(bystander, 1 / 60.f);

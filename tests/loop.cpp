@@ -31,6 +31,13 @@ int main() {
         require(real > 0.95 && real < 1.5, "50 ticks take about one real second");
         require(glm::abs(mover.position.x - 1) < 0.001f, "entity ticked 50 times");
         require(server.loadSound("missing.wav").id == Sound{}.id, "headless skips sounds");
+        server.text("not drawn", {0, 0});
+
+        ticks = 0;
+        server.run({}, [&](float) {
+            if (++ticks == 3) server.quit();
+        });
+        require(ticks == 3, "run works again after quit");
     }
     {
         std::filesystem::path wav = std::filesystem::temp_directory_path() /
@@ -49,13 +56,44 @@ int main() {
         client.audio.playAt(sound, {500, 0, 0}); // out of range
         client.audio.play(sound, 1, true);
         require(client.audio.playing() == 3, "three sounds start");
+        Sound other = client.loadSound((std::filesystem::path(wav).parent_path() / wav.filename()).string());
+        client.audio.stop(Sound{});
+        require(client.audio.playing() == 3 && other.id == sound.id, "stopping nothing changes nothing");
         float time = 0;
         client.run([&](float dt) {
             if ((time += dt) > 1) client.quit();
         });
         require(client.audio.playing() == 1, "finished sounds are freed, the loop keeps playing");
+        client.audio.stop(sound);
+        require(client.audio.playing() == 0, "stop ends a looping sound");
+        client.audio.play(sound, 1, true);
         client.audio.stopAll();
         require(client.audio.playing() == 0, "stopAll");
+
+        { Engine server({.headless = true}); }
+        require(client.screenSize().x > 0 && SDL_WasInit(SDL_INIT_AUDIO), "closing one Engine leaves the others be");
+
+        // A gamepad that only exists in software.
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        SDL_VirtualJoystickDesc pad;
+        SDL_INIT_INTERFACE(&pad);
+        pad.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        SDL_JoystickID id = SDL_AttachVirtualJoystick(&pad);
+        require(id != 0, "virtual gamepad");
+        SDL_Joystick* stick = SDL_OpenJoystick(id);
+        SDL_SetJoystickVirtualAxis(stick, SDL_GAMEPAD_AXIS_LEFTX, SDL_JOYSTICK_AXIS_MAX);
+        SDL_SetJoystickVirtualButton(stick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        int frames = 0;
+        client.run([&](float) {
+            if (++frames == 5) client.quit();
+        });
+        require(client.gamepadDown(SDL_GAMEPAD_BUTTON_SOUTH) &&
+                    client.gamepadAxis(SDL_GAMEPAD_AXIS_LEFTX) > 0.99f,
+                "gamepad button and stick");
+        SDL_CloseJoystick(stick);
+        SDL_DetachVirtualJoystick(id);
         std::filesystem::remove(wav);
     }
     std::puts("loop test passed");

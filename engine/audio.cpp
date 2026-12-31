@@ -10,13 +10,15 @@ int byteSize(const std::vector<glm::vec2>& samples) { return int(samples.size() 
 } // namespace
 
 void Audio::open() {
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO)) device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format);
+    initialized = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    if (initialized) device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format);
     if (!device) SDL_Log("No sound: %s", SDL_GetError());
 }
 
 void Audio::close() {
     stopAll();
     if (device) SDL_CloseAudioDevice(device);
+    if (initialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 // shortcut: whole files are decoded into memory, stream long music when that uses too much
@@ -64,6 +66,14 @@ void Audio::playAt(Sound sound, glm::vec3 position, float range, float volume) {
     for (glm::vec2& sample : samples) sample = (sample.x + sample.y) * 0.5f * gain;
     float falloff = 1 - distance / range;
     start(samples, sound, volume * falloff * falloff, false);
+}
+
+void Audio::stop(Sound sound) {
+    std::erase_if(voices, [&](Voice& voice) {
+        if (voice.sound != sound.id) return false;
+        SDL_DestroyAudioStream(voice.stream);
+        return true;
+    });
 }
 
 void Audio::stopAll() {
